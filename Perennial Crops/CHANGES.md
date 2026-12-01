@@ -48,3 +48,12 @@ The 64 planted growth roots of game build 26430625: 5 perennials, 40 one-shot cr
 ## 1.0.2
 
 - Area harvest checks Kiln's services at a hand harvest in a hosted world instead of at load, asks again at the next harvest while one is missing (saying so once per world), and logs `area harvest ready: 44 perennial crop kinds` once it can run.
+
+---
+
+## 1.0.3
+
+- Fixes startup on Enshrouded build 27063612. Its native perennial crops lack `ClientInteractionLock`. The planner copies the lock when the donor has it, as on earlier builds, and still validates every other required refill component.
+- Restores cabbage's refill of 10 cabbage leaves. The planner resolves the numeric item ID in `RuntimePickupItem.data.itemId` to a verified item GUID and still accepts the older `PickupItem.item` GUID.
+- Planner tests cover both donor and pickup layouts. The current snapshot yields 39 converted crops, five native perennials, 20 growth-only plants, and 42 refill slots.
+- The repository owner passed all 11 gameplay acceptance checks on build 27063612 with Kiln 0.2.0-dev.32.6, including boot, crop regrowth and produce, both area-harvest modes, and save and reload.
