@@ -2,7 +2,7 @@
 
 Reads <snapshot folder>/templates.* and resources.* (the folder Kiln's launcher writes in <game>/kiln/data/boot-gamedata/<key>).
 One query per line on stdin, one JSON line per answer on stdout: {"ok": true, "resourceId": "...", "value": {...}} or {"ok": false}.
-Queries: names:templates, template:<name>, resource:<GUID>/<qualified type name>/<part> (templates, items and other resources). Nothing is written.
+Queries: names:templates, names:resources/<qualified type name>, template:<name>, resource:<GUID>/<qualified type name>/<part>. Nothing is written.
 """
 import json
 import sys
@@ -27,6 +27,18 @@ def main():
     def answer(query):
         if query == "names:templates":
             return {"ok": True, "resourceId": None, "value": {"names": sorted(templates)}}
+        if query.startswith("names:resources/"):
+            type_name = query[len("names:resources/"):]
+            resources = [
+                {"resourceId": guid, "part": part, "name": name or guid}
+                for guid, part, name, *_ in resource_types.get(type_name, {}).get("entries", [])
+            ]
+            if not resources:
+                return {"ok": False}
+            return {"ok": True, "resourceId": None, "value": {
+                "names": sorted({entry["name"] for entry in resources}),
+                "resources": sorted(resources, key=lambda entry: (entry["name"], entry["resourceId"], entry["part"])),
+            }}
         if query.startswith("template:"):
             entry = templates.get(query[len("template:"):])
             return {"ok": True, "resourceId": entry[2], "value": read(template_data, entry[0], entry[1])} if entry else {"ok": False}
