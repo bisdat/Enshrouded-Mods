@@ -11,7 +11,7 @@ There is no perennial flag. A planted crop is a growth root (`T<tier>_Plant_...`
 | Perennial Ripe Stage Has | One-Shot Ripe Stage Has |
 |---|---|
 | `InteractionLootRefill` (wait time, verb, sequence, items with refill and max counts) | `DestroyOnLoot` |
-| `InteractionLock`, `ClientInteractionLock`, `InventorySetup`, `InventorySetupInit`, `InventorySetupOverwrite`, `InventoryCraftingStock` | `DefaultInventory` or a single `ResourceNodePickupDrops` drop |
+| `InteractionLock`, `ClientInteractionLock` (until Patch #2), `InventorySetup`, `InventorySetupInit`, `InventorySetupOverwrite`, `InventoryCraftingStock` | `DefaultInventory` or a single `ResourceNodePickupDrops` drop |
 
 The 64 planted growth roots of game build 26430625: 5 perennials, 40 one-shot crops, 19 trees and bushes that are felled or chopped. 17 of the one-shot crops ripen into a `Scatter_Loot_...` template that wild plants share (cattails, reed, pumpkin, yellow fog mushroom, the wetland and Albaneve crops).
 
@@ -53,7 +53,4 @@ The 64 planted growth roots of game build 26430625: 5 perennials, 40 one-shot cr
 
 ## 1.0.3
 
-- Fixes startup on Enshrouded build 27063612. Its native perennial crops lack `ClientInteractionLock`. The planner copies the lock when the donor has it, as on earlier builds, and still validates every other required refill component.
-- Restores cabbage's refill of 10 cabbage leaves. The planner resolves the numeric item ID in `RuntimePickupItem.data.itemId` to a verified item GUID and still accepts the older `PickupItem.item` GUID.
-- Planner tests cover both donor and pickup layouts. The current snapshot yields 39 converted crops, five native perennials, 20 growth-only plants, and 42 refill slots.
-- The repository owner passed all 11 gameplay acceptance checks on build 27063612 with Kiln 0.2.0-dev.32.6, including boot, crop regrowth and produce, both area-harvest modes, and save and reload.
+- Works again after Enshrouded Patch #2 (game 1.0.2.0, client 27063612, Kiln 0.2.0-dev.32.10). The patch removed `ClientInteractionLock` from the five perennials' ripe stages (and from locked doors), so 1.0.2 stopped at boot (`the game's perennial Scatter_Loot_DeepWoods_Hazelnut_d_nuts_harvest_Playerplanted_Refill has no ClientInteractionLock any more`) and Kiln skipped the mod. `ClientInteractionLock` is now copied from the hazelnut bush only when the hazelnut still has it (older game builds); the other refill parts are still required. Patch #2 also replaced the cabbage pickup's `PickupItem` with `RuntimePickupItem` (a numeric `itemId`), which made cabbage stay one-shot; the planner now resolves that id to the item (FNV-1a-32 of each item's GUID, from Kiln's `names:resources/keen::ItemInfo` list).

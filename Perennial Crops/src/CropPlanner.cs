@@ -83,15 +83,17 @@ public static class CropPlanner
     private const string InventoryType = "keen::ecs::DefaultInventoryResource";
     private const string ItemType = "keen::ItemInfo";
     private const string Refill = "InteractionLootRefill";
-    private const string LegacyClientLock = "ClientInteractionLock";
     private const long NanosecondsPerSecond = 1_000_000_000L;
 
-    /// <summary>The required parts copied from the hazelnut bush in addition to the refill itself.</summary>
+    /// <summary>The parts a perennial's ripe stage has and a one-shot crop's hasn't, besides the refill itself (copied from the hazelnut bush).</summary>
     public static readonly string[] RefillParts =
     {
         "InteractionLock", "InteractionOfferRuntime", "ClientInteractionOffer",
         "InventorySetup", "InventorySetupInit", "InventorySetupOverwrite", "InventoryCraftingStock",
     };
+
+    /// <summary>Refill parts copied only when the hazelnut bush still has them: Patch #2 (game 1.0.2.0) dropped ClientInteractionLock from the perennials.</summary>
+    public static readonly string[] OptionalRefillParts = { "ClientInteractionLock" };
 
     /// <summary>What destroys a one-shot crop when it is looted.</summary>
     public static readonly string[] DestroyParts =
@@ -121,8 +123,6 @@ public static class CropPlanner
         }
         RequireComponent(banana, BananaDonor, Refill);
         JsonElement hazelnutSetup = Component(hazelnut.Value, "InventorySetup")!.Value;
-        // The current native perennials have no client lock. Copy it on builds where the donor still has it.
-        bool copyClientLock = Component(hazelnut.Value, LegacyClientLock) != null;
 
         GameRecord? chest = null;
         GameRecord? invertToggle = null;
@@ -153,6 +153,7 @@ public static class CropPlanner
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToList();
         var patchedStages = new HashSet<Guid>();
+        Func<uint, Guid?> itemsByRuntimeId = ItemsByRuntimeId(read);
 
         foreach (string rootName in roots)
         {
@@ -238,7 +239,7 @@ public static class CropPlanner
             List<(Guid Item, long Count)> yield;
             try
             {
-                yield = Harvest(read, stage.Value);
+                yield = Harvest(read, stage.Value, itemsByRuntimeId);
             }
             catch (UnsupportedHarvestException unsupported)
             {
@@ -256,13 +257,9 @@ public static class CropPlanner
                     patch.RemoveComponents.Add(part);
                 }
             }
-            foreach (string part in RefillParts)
+            foreach (string part in RefillParts.Concat(OptionalRefillParts.Where(p => Component(hazelnut.Value, p) != null)))
             {
                 patch.CopyComponents[part] = hazelnut.ResourceId;
-            }
-            if (copyClientLock)
-            {
-                patch.CopyComponents[LegacyClientLock] = hazelnut.ResourceId;
             }
             patch.CopyComponents[Refill] = refillDonor.ResourceId;
             patch.Set["InteractionLootRefill.waitTime.value"] = Nanoseconds(regrowthSeconds);
@@ -285,8 +282,9 @@ public static class CropPlanner
     }
 
     /// <summary>What one harvest of a one-shot crop gives: its default inventory (every stack certain, the highest count), or its single pickup drop.</summary>
-    public static List<(Guid Item, long Count)> Harvest(Func<string, GameRecord?> read, JsonElement stage)
+    public static List<(Guid Item, long Count)> Harvest(Func<string, GameRecord?> read, JsonElement stage, Func<uint, Guid?>? itemsByRuntimeId = null)
     {
+        itemsByRuntimeId ??= ItemsByRuntimeId(read);
         var counts = new Dictionary<Guid, long>();
         var order = new List<Guid>();
         void Add(Guid item, long count)
@@ -328,12 +326,11 @@ public static class CropPlanner
                 {
                     item = Reference(pickupItem, "item");
                 }
+                // Patch #2 (game 1.0.2.0) replaced the pickup's PickupItem with RuntimePickupItem, which names the item by its numeric id.
                 if (item == null && Component(pickup.Value, "RuntimePickupItem") is JsonElement runtimePickup
-                    && runtimePickup.TryGetProperty("data", out JsonElement data)
-                    && data.TryGetProperty("itemId", out JsonElement id) && id.ValueKind == JsonValueKind.Number
-                    && id.TryGetUInt32(out uint itemId) && itemId != 0)
+                    && runtimePickup.TryGetProperty("data", out JsonElement pickupData) && Int(pickupData, "itemId") is long itemId && itemId != 0)
                 {
-                    item = ResolveItemId(read, itemId);
+                    item = itemsByRuntimeId((uint)itemId);
                 }
             }
             long stack = Int(drops[0], "stackAmount");
@@ -353,42 +350,6 @@ public static class CropPlanner
             throw new UnsupportedHarvestException($"{order.Count} kinds of produce, at most 2 are supported");
         }
         return order.Select(item => (item, counts[item])).ToList();
-    }
-
-    private static Guid? ResolveItemId(Func<string, GameRecord?> read, uint itemId)
-    {
-        // Enumerate GUIDs without loading every ItemInfo into Kiln's limited boot read budget.
-        GameRecord? index = read($"names:resources/{ItemType}");
-        if (index == null || !index.Value.TryGetProperty("resources", out JsonElement resources))
-        {
-            return null;
-        }
-        Guid? match = null;
-        Span<byte> bytes = stackalloc byte[16];
-        foreach (JsonElement resource in resources.EnumerateArray())
-        {
-            if (Reference(resource, "resourceId") is not Guid guid || !guid.TryWriteBytes(bytes))
-            {
-                continue;
-            }
-            // Same FNV-1a of the game's GUID byte order as Kiln's ItemId.FromGuidBytes.
-            uint hash = 0x811c9dc5;
-            foreach (byte value in bytes)
-            {
-                hash = unchecked((hash ^ value) * 0x01000193);
-            }
-            if (hash == itemId)
-            {
-                if (match != null && match != guid)
-                {
-                    return null;
-                }
-                match = guid;
-            }
-        }
-        GameRecord? info = match is Guid candidate ? read($"resource:{candidate:D}/{ItemType}/0") : null;
-        return info != null && info.Value.TryGetProperty("itemId", out JsonElement id) && id.ValueKind == JsonValueKind.Number
-            && id.TryGetUInt32(out uint confirmedId) && confirmedId == itemId ? match : null;
     }
 
     private static void Collect(JsonElement group, int depth, Action<Guid, long> add)
@@ -498,6 +459,41 @@ public static class CropPlanner
         {
             throw new InvalidOperationException($"the game's perennial {templateName} has no {type} any more");
         }
+    }
+
+    /// <summary>Finds an item by the game's numeric item id (FNV-1a-32 of its GUID's bytes). The list of every item is read once, at the first lookup.</summary>
+    public static Func<uint, Guid?> ItemsByRuntimeId(Func<string, GameRecord?> read)
+    {
+        Dictionary<uint, Guid>? items = null;
+        return itemId =>
+        {
+            if (items == null)
+            {
+                items = new Dictionary<uint, Guid>();
+                if (read("names:resources/" + ItemType) is GameRecord list
+                    && list.Value.TryGetProperty("resources", out JsonElement resources) && resources.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement resource in resources.EnumerateArray())
+                    {
+                        if (Reference(resource, "resourceId") is Guid guid)
+                        {
+                            items.TryAdd(RuntimeItemId(guid), guid);
+                        }
+                    }
+                }
+            }
+            return items.TryGetValue(itemId, out Guid found) ? found : null;
+        };
+    }
+
+    private static uint RuntimeItemId(Guid guid)
+    {
+        uint hash = 2166136261;
+        foreach (byte b in guid.ToByteArray())
+        {
+            hash = unchecked((hash ^ b) * 16777619);
+        }
+        return hash;
     }
 
     private static long Int(JsonElement element, string member)
